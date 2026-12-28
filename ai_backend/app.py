@@ -91,7 +91,12 @@ else:
     kb_vectorizer = None
     kb_matrix = None
 
-TICKETS: List[Dict] = []
+try:
+    from .duplicate_store import from_environment
+except ImportError:
+    from duplicate_store import from_environment
+
+DUPLICATES = from_environment()
 
 
 # ---------------------------------------------------------------------------
@@ -251,42 +256,13 @@ def _find_answer(text: str) -> Dict:
     }
 
 
-def _check_duplicate(text: str) -> Dict:
-    """Yaddaşdakı sorğularla oxşarlığı yoxlayır (eyni məsələ təkrar göndərilibmi)."""
-    result = {
-        "is_duplicate": False,
-        "similarity_score": 0.0,
-        "matched_ticket_id": None,
-        "group_id": f"GRP-{len(TICKETS) + 1:03d}",
-    }
-    if not TICKETS:
-        return result
-
-    texts = [t["text"] for t in TICKETS] + [text]
-    try:
-        vectorizer = TfidfVectorizer()
-        matrix = vectorizer.fit_transform(texts)
-        sims = cosine_similarity(matrix[-1], matrix[:-1]).flatten()
-    except ValueError:
-        return result
-
-    max_idx = int(sims.argmax())
-    score = float(sims[max_idx])
-    result["similarity_score"] = round(score, 2)
-    if score >= DUPLICATE_THRESHOLD:
-        result["is_duplicate"] = True
-        result["matched_ticket_id"] = TICKETS[max_idx]["id"]
-        result["group_id"] = TICKETS[max_idx]["group_id"]
-    return result
-
-
 @app.get("/")
 def root() -> Dict:
     return {
         "status": "ok",
         "service": "bdu-ai-backend",
         "kb_count": len(KB_ITEMS),
-        "tickets_count": len(TICKETS),
+        "tickets_count": DUPLICATES.count(),
     }
 
 
@@ -322,19 +298,10 @@ def check_ticket(req: TicketRequest) -> Dict:
         }
 
     kb_response = _find_answer(user_text)
-    dup = _check_duplicate(user_text)
-
-    ticket = {
-        "id": len(TICKETS) + 1,
-        "text": user_text,
-        "group_id": dup["group_id"],
-    }
-    TICKETS.append(ticket)
-    if len(TICKETS) > MAX_TICKETS:
-        del TICKETS[: len(TICKETS) - MAX_TICKETS]
+    dup = DUPLICATES.record(user_text, DUPLICATE_THRESHOLD)
 
     return {
-        "ticket_id": ticket["id"],
+        "ticket_id": dup["ticket_id"],
         "is_duplicate": dup["is_duplicate"],
         "similarity_score": dup["similarity_score"],
         "matched_ticket_id": dup["matched_ticket_id"],
