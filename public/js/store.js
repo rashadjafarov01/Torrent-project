@@ -53,9 +53,9 @@ function client() {
 
 function isRlsError(error) {
   const msg = String(error?.message || '');
-  const code = String(error?.statusCode || error?.status || '');
+  const code = String(error?.statusCode || error?.status || error?.originalError?.status || '');
   return /row-level security|row level security|AccessDenied|not authorized|unauthorized/i.test(`${msg} ${code}`)
-    || code === '403';
+    || code === '403' || code === '401';
 }
 
 function isNetworkError(error) {
@@ -72,7 +72,7 @@ function wrapStorageError(error, fallback = 'Əməliyyat alınmadı.') {
     return new StoreError('Şəbəkə xətası: serverə qoşulmaq mümkün olmadı. İnternetinizi yoxlayın.', { code: 'NETWORK' });
   }
   const msg = error?.message && error.message !== '{}' ? error.message : fallback;
-  return new StoreError(String(msg), { status: Number(error?.status) || 0, code: String(error?.statusCode || 'STORE_ERROR'), details: error });
+  return new StoreError(String(msg), { status: Number(error?.status || error?.originalError?.status) || 0, code: String(error?.statusCode || 'STORE_ERROR'), details: error });
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,8 +108,19 @@ async function downloadObjectText(path) {
   if (error) {
     if (isRlsError(error)) throw wrapStorageError(error);
     if (isNetworkError(error)) throw wrapStorageError(error);
-    const status = String(error?.statusCode || error?.status || '');
-    if (status === '404' || /not found|does not exist/i.test(String(error?.message || ''))) return null;
+    // Supabase SDK can return StorageUnknownError with the HTTP Response
+    // in originalError, especially for downloads. Preserve not-found behavior.
+    const response = error?.originalError;
+    const status = String(error?.statusCode || error?.status || response?.status || '');
+    if (status === '404') return null;
+    let message = String(error?.message || '');
+    if (status === '400' && typeof response?.clone === 'function') {
+      try {
+        const body = await response.clone().json();
+        message += ' ' + String(body?.message || body?.error || '');
+      } catch { /* Keep the original error. */ }
+    }
+    if (/object not found|object does not exist|not found/i.test(message) && (!status || status === '400' || status === '404')) return null;
     throw wrapStorageError(error);
   }
   try {
