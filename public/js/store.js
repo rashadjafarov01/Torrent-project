@@ -24,6 +24,8 @@ import {
   sanitizeFilename, uid, safeJsonParse, normalizeUrl
 } from './utils.js';
 
+import { normalizeStoredAppeal, isStorageConflict, CODE_RE } from './appeal_data.js';
+
 const BUCKET = CONFIG.supabase.bucket;
 
 export class StoreError extends Error {
@@ -88,11 +90,11 @@ async function listPrefix(prefix, { limit = 1000, offset = 0, sortColumn = 'name
   return Array.isArray(data) ? data : [];
 }
 
-async function uploadObject(path, body, contentType) {
+async function uploadObject(path, body, contentType, { upsert = true } = {}) {
   const sb = client();
   const { data, error } = await sb.storage.from(BUCKET).upload(path, body, {
     contentType: contentType || 'application/octet-stream',
-    upsert: true,
+    upsert,
     cacheControl: '0'
   });
   if (error) throw wrapStorageError(error, 'Fayl yüklənmədi.');
@@ -106,12 +108,14 @@ async function downloadObjectText(path) {
   if (error) {
     if (isRlsError(error)) throw wrapStorageError(error);
     if (isNetworkError(error)) throw wrapStorageError(error);
-    return null; // mövcud olmayan obyekt (Supabase 400/404 qaytarır)
+    const status = String(error?.statusCode || error?.status || '');
+    if (status === '404' || /not found|does not exist/i.test(String(error?.message || ''))) return null;
+    throw wrapStorageError(error);
   }
   try {
     return await data.text();
-  } catch {
-    return null;
+  } catch (err) {
+    throw wrapStorageError(err);
   }
 }
 
@@ -141,7 +145,7 @@ const appealPath = (code) => `${appealsPrefix}/${normalizeAppealCode(code)}.json
 export async function listAppealFiles() {
   const all = [];
   const pageSize = 1000;
-  for (let offset = 0; offset < 20000; offset += pageSize) {
+  for (let offset = 0; ; offset += pageSize) {
     const page = await listPrefix(appealsPrefix, { limit: pageSize, offset, sortColumn: 'name', order: 'asc' });
     all.push(...page);
     if (page.length < pageSize) break;
@@ -160,31 +164,17 @@ export async function listAppealFiles() {
 /** Bir müraciəti koduna görə oxuyur. Tapılmasa null. */
 export async function getAppeal(code) {
   const normalized = normalizeAppealCode(code);
-  if (!normalized) return null;
+  if (!CODE_RE.test(normalized)) return null;
   const text = await downloadObjectText(appealPath(normalized));
   if (!text) return null;
   const appeal = safeJsonParse(text, null);
-  if (!appeal || typeof appeal !== 'object') return null;
-  return normalizeAppeal(appeal);
-}
-
-function normalizeAppeal(a) {
-  const history = Array.isArray(a.history) ? a.history : [];
-  const attachments = Array.isArray(a.attachments) ? a.attachments : [];
-  return {
-    ...a,
-    code: normalizeAppealCode(a.code || a.id || ''),
-    status: a.status || 'new',
-    priority: a.priority || 'normal',
-    anonymous: Boolean(a.anonymous),
-    history,
-    attachments
-  };
+  try { return normalizeStoredAppeal(appeal, normalized); }
+  catch { throw new StoreError('Müraciət məlumatı etibarsızdır.', {code:'INVALID_DATA'}); }
 }
 
 /** Müraciəti yazır (upsert). */
 export async function saveAppeal(appeal) {
-  const normalized = normalizeAppeal(appeal);
+  const normalized = normalizeStoredAppeal(appeal);
   normalized.updated_at = new Date().toISOString();
   if (!normalized.created_at) normalized.created_at = normalized.updated_at;
   await uploadObject(appealPath(normalized.code), JSON.stringify(normalized), 'application/json');
@@ -229,7 +219,7 @@ export async function getAllAppeals({ onProgress } = {}) {
       try {
         const text = await downloadObjectText(appealPath(file.code));
         const parsed = text ? safeJsonParse(text, null) : null;
-        if (parsed) results.push(normalizeAppeal(parsed));
+        if (parsed) results.push(normalizeStoredAppeal(parsed, file.code));
         else failed.push(file.code);
       } catch (err) {
         if (err?.code === 'RLS' || err?.setup) throw err;
@@ -256,43 +246,23 @@ export async function getAllAppeals({ onProgress } = {}) {
 /** Yeni müraciət yaradır: unikal müraciət kodu generasiya edir. */
 export async function createAppeal(payload) {
   const now = new Date().toISOString();
-  let code = '';
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const candidate = generateAppealCode(new Date().getFullYear());
+    const code = generateAppealCode(new Date().getFullYear());
+    const appeal = normalizeStoredAppeal({
+      ...payload, id: code, code, created_at: now, updated_at: now,
+      status: 'new',
+      history: [{id: uid('h'), at: now, type: 'created',
+        text: 'Müraciət qeydə alındı və baxılması üçün qeydiyyata götürüldü.', by: 'system'}]
+    });
     try {
-      const text = await downloadObjectText(appealPath(candidate));
-      if (text === null) {
-        code = candidate;
-        break;
-      }
+      // Atomic object creation: never overwrite another appeal on code collision.
+      await uploadObject(appealPath(code), JSON.stringify(appeal), 'application/json', {upsert: false});
+      return { appeal };
     } catch (err) {
-      if (err?.code === 'RLS' || err?.setup) throw err;
-      code = candidate;
-      break;
+      if (!isStorageConflict(err?.details || err)) throw err;
     }
   }
-  if (!code) code = generateAppealCode(new Date().getFullYear());
-
-  const appeal = normalizeAppeal({
-    id: code,
-    code,
-    created_at: now,
-    updated_at: now,
-    ...payload,
-    status: 'new',
-    history: [
-      {
-        id: uid('h'),
-        at: now,
-        type: 'created',
-        text: 'Müraciət qeydə alındı və baxılması üçün qeydiyyata götürüldü.',
-        by: 'system'
-      }
-    ]
-  });
-
-  await saveAppeal(appeal);
-  return { appeal };
+  throw new StoreError('Unikal müraciət kodu yaradıla bilmədi.', {code:'CODE_COLLISION'});
 }
 
 /** İzləmə: müraciət koduna görə müraciəti qaytarır. */
@@ -355,7 +325,7 @@ export async function uploadAttachment(code, file) {
   const normalized = normalizeAppealCode(code);
   const safeName = sanitizeFilename(file.name);
   const path = `attachments/${normalized}/${Date.now()}-${safeName}`;
-  await uploadObject(path, file, file.type || 'application/octet-stream');
+  await uploadObject(path, file, file.type || 'application/octet-stream', {upsert: false});
   return {
     name: file.name,
     path,
