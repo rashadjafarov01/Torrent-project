@@ -18,3 +18,9 @@ test('only storage conflicts are retried',()=>{
   assert.equal(isStorageConflict({message:'Object already exists'}),true);
   assert.equal(isStorageConflict({status:403}),false);
 });
+import { toCsv } from '../../public/js/utils.js';
+test('CSV protects whitespace-prefixed formulas and removes anonymous IDs',()=>{
+  const result=toCsv([{...base,anonymous:true,student_id:'PRIVATE-ID',subject:'  =1+2',status:'new',category:'tedris'}]);
+  assert.ok(!result.includes('PRIVATE-ID'));
+  assert.ok(result.includes("'  =1+2"));
+});

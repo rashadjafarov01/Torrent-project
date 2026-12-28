@@ -476,7 +476,7 @@ export function dailyCounts(appeals, days = 14, now = Date.now()) {
 
 function csvCell(value, delimiter) {
   let s = String(value ?? '').replace(/\r?\n/g, ' ');
-  if (/^[=+\-@\t]/.test(s)) s = `'${s}`;
+  if (/^\s*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) s = `'${s}`;
   if (s.includes('"') || s.includes(delimiter)) s = `"${s.replace(/"/g, '""')}"`;
   return s;
 }
@@ -495,7 +495,7 @@ export function toCsv(appeals, delimiter = ';') {
       a.code, a.created_at, status, a.priority || 'normal', category, a.direction || '',
       a.subject, a.anonymous ? t('common.yes') : t('common.no'), a.anonymous ? '' : (a.full_name || ''),
       a.anonymous ? '' : (a.email || ''), a.anonymous ? '' : (a.phone || ''),
-      a.faculty || '', a.study_level || '', a.student_id || '', a.description || '', replies, a.due_date || ''
+      a.faculty || '', a.study_level || '', a.anonymous ? '' : (a.student_id || ''), a.description || '', replies, a.due_date || ''
     ];
   });
   const lines = [headers, ...rows].map((row) => row.map((c) => csvCell(c, delimiter)).join(delimiter));
