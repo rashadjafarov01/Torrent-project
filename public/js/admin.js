@@ -28,6 +28,7 @@ import {
 import {
   analyzeAppeal, generateAppealsReport, answerAppealsQuestion
 } from './ai_writer.js';
+import { sampleAppeals } from './data_analytics.js';
 import { initAiWriter } from './writer_ui.js';
 import { $, $$, showToast, setLoading, openModal, closeModal } from './ui.js';
 import { initTheme } from './theme.js';
@@ -210,6 +211,7 @@ async function handleLoginSubmit(e) {
 }
 
 function doLogout() {
+  clearCache();
   clearSession();
   state.authed = false;
   state.appeals = [];
@@ -249,29 +251,21 @@ function initLoginUi() {
 /* ------------------------------------------------------------------ */
 
 /** Keşdən müraciətləri oxuyur (varsa) */
+// Keep sensitive appeal records only in this page's memory, not localStorage.
+let memoryCache = null;
 function readCache() {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.appeals) || !parsed.savedAt) return null;
-    if (Date.now() - Number(parsed.savedAt) > CACHE_TTL_MS) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* legacy cleanup */ }
+  if (!memoryCache || Date.now() - memoryCache.savedAt > CACHE_TTL_MS) return null;
+  return memoryCache;
 }
 
 function writeCache(appeals) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), appeals }));
-  } catch {
-    /* brauzer yaddaşı yetmirsə keç */
-  }
+  if (state.authed) memoryCache = {savedAt: Date.now(), appeals};
 }
 
 function clearCache() {
-  try { localStorage.removeItem(CACHE_KEY); } catch { /* keç */ }
+  memoryCache = null;
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* legacy cleanup */ }
 }
 
 /** Keş varsa dərhal göstərir (gecikməsiz açılış) */
@@ -307,6 +301,7 @@ async function loadAllAppeals(opts = {}) {
 
   try {
     const { appeals, failed, listed, storageBlocked } = await withTimeout(getAllAppeals(), FETCH_TIMEOUT_MS);
+    if (!state.authed) return;
     state.appeals = appeals;
     state.failed = failed || [];
     state.storageBlocked = Boolean(storageBlocked);
@@ -1416,7 +1411,7 @@ function appealForAi(a) {
 
 /** AI-ə verilən müraciət seçməsi (ən yenilər, maks. 25) */
 function aiAppealSample(list, max = 25) {
-  return sortAppeals(list || [], 'newest').slice(0, max).map(appealForAi);
+  return sampleAppeals(list, max).map(appealForAi);
 }
 
 /** AI hesabatı üçün əlavə filtrlər (dövr, status, kateqoriya, prioritet, növ) */

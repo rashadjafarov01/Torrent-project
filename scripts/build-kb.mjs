@@ -15,13 +15,14 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildLite, inspectKnowledge } from './kb-quality.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = resolve(__dirname, '..', 'public');
 const SRC = resolve(PUBLIC_DIR, 'kb.json');
 const OUT = resolve(PUBLIC_DIR, 'kb-lite.json');
 
-const FIELDS = ['id', 'category', 'title', 'question', 'answer', 'keywords', 'source_title', 'source_url'];
+
 
 if (!existsSync(SRC)) {
   console.error('[build-kb] XƏTA: public/kb.json tapılmadı.');
@@ -41,17 +42,9 @@ if (!Array.isArray(items)) {
   process.exit(1);
 }
 
-const active = items.filter((it) => it && it.default_enabled !== false);
-const slim = active.map((it) => {
-  const out = {};
-  for (const key of FIELDS) {
-    const value = it[key];
-    if (value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length)) {
-      out[key] = value;
-    }
-  }
-  return out;
-});
+const audit = inspectKnowledge(items);
+const slim = buildLite(items);
+if (audit.missingUrl || audit.missingProvenance) console.warn('[build-kb] Source metadata gaps:', JSON.stringify({missingUrl:audit.missingUrl,missingProvenance:audit.missingProvenance}));
 
 // JSON.stringify — kesilməz, etibarlı UTF-8
 writeFileSync(OUT, JSON.stringify(slim), 'utf8');
