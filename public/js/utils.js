@@ -3,6 +3,7 @@
  * Bu modul DOM-dan asılı deyil (Node testlərində birbaşa import olunur).
  */
 import { STATUSES, STATUS_ORDER, CATEGORIES, FACULTY_OPTIONS, STUDY_LEVELS, isAnonAllowed } from './constants.js';
+import { lifecycleMetrics } from './data_analytics.js';
 import { t, getMonthName } from './i18n/index.js';
 
 /** Azərbaycanca ay adları (uyğunluq üçün saxlanılıb) */
@@ -415,13 +416,12 @@ export function sortAppeals(appeals, sort = 'newest') {
 export function computeStats(appeals, now = Date.now()) {
   const list = Array.isArray(appeals) ? appeals : [];
   const byStatus = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0]));
-  const byCategory = {};
+  const byCategory = Object.create(null);
   const byPriority = { normal: 0, high: 0, critical: 0 };
-  const byFaculty = {};
+  const byFaculty = Object.create(null);
   let anonymous = 0;
   let last7 = 0;
   let last30 = 0;
-  const responseDurations = [];
 
   for (const a of list) {
     const status = STATUSES[a.status] ? a.status : 'new';
@@ -438,17 +438,10 @@ export function computeStats(appeals, now = Date.now()) {
       const age = now - created;
       if (age >= 0 && age <= 7 * DAY_MS) last7 += 1;
       if (age >= 0 && age <= 30 * DAY_MS) last30 += 1;
-      if (status === 'resolved' || status === 'rejected') {
-        const updated = Date.parse(a.updated_at || a.created_at);
-        if (!Number.isNaN(updated) && updated >= created) responseDurations.push(updated - created);
-      }
     }
   }
 
   const total = list.length;
-  const avgResponseHours = responseDurations.length
-    ? Math.round((responseDurations.reduce((x, y) => x + y, 0) / responseDurations.length / 3600000) * 10) / 10
-    : null;
 
   return {
     total,
@@ -461,7 +454,7 @@ export function computeStats(appeals, now = Date.now()) {
     last7,
     last30,
     resolvedRate: total ? Math.round((byStatus.resolved / total) * 100) : 0,
-    avgResponseHours
+    ...lifecycleMetrics(list, now)
   };
 }
 

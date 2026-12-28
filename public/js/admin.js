@@ -28,6 +28,7 @@ import {
 import {
   analyzeAppeal, generateAppealsReport, answerAppealsQuestion
 } from './ai_writer.js';
+import { sampleAppeals } from './data_analytics.js';
 import { initAiWriter } from './writer_ui.js';
 import { $, $$, showToast, setLoading, openModal, closeModal } from './ui.js';
 import { initTheme } from './theme.js';
@@ -1416,7 +1417,7 @@ function appealForAi(a) {
 
 /** AI-ə verilən müraciət seçməsi (ən yenilər, maks. 25) */
 function aiAppealSample(list, max = 25) {
-  return sortAppeals(list || [], 'newest').slice(0, max).map(appealForAi);
+  return sampleAppeals(list, max).map(appealForAi);
 }
 
 /** AI hesabatı üçün əlavə filtrlər (dövr, status, kateqoriya, prioritet, növ) */
